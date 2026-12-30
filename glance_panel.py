@@ -3,11 +3,11 @@
 
 It shows the time, unread email, new Telegram messages, the day from Google Calendar, and how much of the Claude plan is used.
 
-    systemctl --user restart side-panel     after a change here or in the settings
-    systemctl --user kill --kill-who=main -s USR1 side-panel     fold it to a thin strip, or open it (the arrow does the same)
-    side_panel.py --image out.png [height]  draws it with example data, opens nothing
+    systemctl --user restart glance-panel     after a change here or in the settings
+    systemctl --user kill --kill-who=main -s USR1 glance-panel     fold it to a thin strip, or open it (the arrow does the same)
+    glance_panel.py --image out.png [height]  draws it with example data, opens nothing
 
-Settings: ~/.config/side-panel/config.ini (see config.example.ini). Everything is read only, nothing that is read is written to disk, and
+Settings: ~/.config/glance-panel/config.ini (see config.example.ini). Everything is read only, nothing that is read is written to disk, and
 no title, name or message goes to the log.
 Calendar: the Google account connected in GNOME's Online Accounts. Email: IMAP (`unread_mail.py`). Usage: `claude -p /usage`, which spends
 no tokens. Telegram: the notifications that its program sends to the desktop, seen as they pass, so muted chats never count. It takes them
@@ -26,31 +26,22 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
 WIDTH, HIDDEN, PAD = 300, 18, 14
 CALENDAR_EVERY, MAIL_EVERY, USAGE_EVERY, AGAIN = 120, 180, 600, 60  # seconds; AGAIN after one that failed
 CLAUDE = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
-CONFIG = os.path.expanduser(os.environ.get("SIDE_PANEL_CONFIG") or "~/.config/side-panel/config.ini")
+CONFIG = os.path.expanduser(os.environ.get("GLANCE_PANEL_CONFIG") or "~/.config/glance-panel/config.ini")
 TELEGRAM, MAIL = "org.telegram.desktop", "mail"
 CALENDAR_PAGE = "https://calendar.google.com/calendar/r/day"
 USAGE_PAGE = "https://claude.ai/settings/usage"
-TEXTS = {
-    "en": dict(
-        days=["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date="{day}, {number} {month}",
-        months=["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
-        untitled="(no title)", session="5 h session", week="Week", offline="offline", reading="reading", nothing="nothing unread", today="Today",
-        calendar_reading="Reading the calendar", calendar_offline="The calendar does not answer", seen="seen at {}", renews="renews {}",
-        usage_offline="Claude does not answer", usage_reading="Reading the usage", sign_in="Sign in to Google again: Settings, Online Accounts"),
-    "pt": dict(
-        days=["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"], date="{day}, {number} de {month}",
-        months=["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
-        untitled="(sem título)", session="Sessão de 5 h", week="Semana", offline="sem ligação", reading="a ler", nothing="nada por ler", today="Hoje",
-        calendar_reading="A ler o calendário", calendar_offline="Sem ligação ao calendário", seen="visto às {}", renews="renova {}",
-        usage_offline="Sem resposta do Claude", usage_reading="A ler o uso", sign_in="Entrar outra vez na conta Google: Definições, Contas online"),
-}
+TEXTS = dict(
+    days=["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date="{day}, {number} {month}",
+    months=["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    untitled="(no title)", session="5 h session", week="Week", offline="offline", reading="reading", nothing="nothing unread", today="Today",
+    calendar_reading="Reading the calendar", calendar_offline="The calendar does not answer", seen="seen at {}", renews="renews {}",
+    usage_offline="Claude does not answer", usage_reading="Reading the usage", sign_in="Sign in to Google again: Settings, Online Accounts")
 
 
 def read_settings(path=CONFIG):
     file = configparser.ConfigParser(interpolation=None)
     file.read(path, encoding="utf-8")
-    language = file.get("panel", "language", fallback="en")
-    return dict(text=TEXTS.get(language, TEXTS["en"]), browser=file.get("panel", "browser", fallback="xdg-open"),
+    return dict(browser=file.get("panel", "browser", fallback="xdg-open"),
                 telegram=file.getboolean("panel", "telegram", fallback=True), claude=file.getboolean("panel", "claude", fallback=True),
                 mail_page=file.get("mail", "page", fallback=""), mail_command=file.get("mail", "command", fallback=""),
                 accounts=[dict(file[name]) for name in file.sections() if name.startswith("mail.")])
@@ -60,7 +51,7 @@ SET = read_settings()
 
 
 def say(key, *values):
-    return SET["text"][key].format(*values) if values else SET["text"][key]
+    return TEXTS[key].format(*values) if values else TEXTS[key]
 
 
 GROUND, PANEL, LINE = (.094, .098, .106), (.137, .141, .153), (.21, .215, .23)
@@ -304,7 +295,7 @@ class Paint:
         now = self.now
         self.press(6, 6, WIDTH - 50, 72, CALENDAR_PAGE)
         self.text(PAD, 8, f"{now:%H:%M}", 40, weight=500)
-        self.text(PAD, 56, SET["text"]["date"].format(day=SET["text"]["days"][now.weekday()], number=now.day, month=SET["text"]["months"][now.month - 1]), 14, SOFT)
+        self.text(PAD, 56, TEXTS["date"].format(day=TEXTS["days"][now.weekday()], number=now.day, month=TEXTS["months"][now.month - 1]), 14, SOFT)
         self.press(WIDTH - 40, 10, 32, 32, "hide")
         self.arrow(WIDTH - 24, 26, -1)
 
@@ -411,7 +402,7 @@ class Paint:
             self.text(x, row, limit["name"], 13)
             shown, _ = self.text(x + w, row - 2, f"{percent}%", 15, weight=600, right=True)
             if resets:
-                day = "" if resets.date() == self.now.date() else SET["text"]["days"][resets.weekday()] + " "
+                day = "" if resets.date() == self.now.date() else TEXTS["days"][resets.weekday()] + " "
                 self.text(x + w - shown - 10, row + 1, say("renews", f"{day}{resets:%H:%M}"), 12, SOFT, right=True)
             self.box(x, row + 23, w, 8, LINE, 4)
             if percent:
@@ -431,7 +422,7 @@ def new_state():
 
 class Panel(Gtk.Window):
     def __init__(self):
-        super().__init__(title="Side panel", type_hint=Gdk.WindowTypeHint.DOCK, decorated=False, resizable=False, accept_focus=False,
+        super().__init__(title="Glance panel", type_hint=Gdk.WindowTypeHint.DOCK, decorated=False, resizable=False, accept_focus=False,
                          skip_taskbar_hint=True, skip_pager_hint=True)
         self.state, self.hits, self.pressed, self.hidden = new_state(), [], None, False
         self.stick(); self.set_keep_above(True)
@@ -579,7 +570,7 @@ def example(now):
     message = lambda who, what, h, m, day=0: dict(who=who, what=what, at=at(day, h, m))
     state.update(mail_shown=True, telegram_shown=True, claude_shown=True, telegram_on=True,
                  telegram={"1": message("Book club with a long name", "Are we still on for today?", 9, 58), "2": message("Ana", "Yes, 12:30 is perfect", 10, 21)},
-                 mail=dict(count=12, newest=[message("Example Company, Ltd", "Re: the proposal we talked about", 10, 12), message("João", "Invoice", 8, 40),
+                 mail=dict(count=12, newest=[message("Example Company, Ltd", "Re: the proposal we talked about", 10, 12), message("Zoë", "Invoice", 8, 40),
                                              message("no-reply@very-long-address.example.com", "Your report is ready", 18, 5, -1)]))
     state["limits"] = [dict(name=say("session"), percent=20, resets=now + dt.timedelta(hours=1.5), window=dt.timedelta(hours=5)),
                        dict(name=say("week"), percent=78, resets=now + dt.timedelta(days=3), window=dt.timedelta(days=7))]

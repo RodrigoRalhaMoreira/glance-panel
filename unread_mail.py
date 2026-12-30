@@ -1,4 +1,4 @@
-"""Unread email over IMAP, for the side panel.
+"""Unread email over IMAP, for the glance panel.
 
 Read only: the folder is opened read only and only headers are fetched (PEEK), so nothing is marked as read, saved or sent.
 The password is never in the settings: `password_command` is a command that writes it, for example `secret-tool lookup ...`.

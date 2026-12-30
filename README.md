@@ -1,4 +1,4 @@
-# Side panel
+# Glance panel
 
 A strip on the left edge of your Linux desktop that is always in sight. Other windows stop at its edge instead of covering it, so what you
 check all day is one glance away, not one more tab.
@@ -21,8 +21,8 @@ your version has it. It does not work on Wayland, where a window cannot choose i
 ## Install
 
     sudo apt install python3-gi python3-gi-cairo python3-cairo python3-xlib gir1.2-gtk-3.0
-    git clone https://github.com/RodrigoRalhaMoreira/side-panel.git
-    cd side-panel
+    git clone https://github.com/RodrigoRalhaMoreira/glance-panel.git
+    cd glance-panel
     ./install.sh
 
 It starts now and with every session. `./install.sh --check` says at any time what is connected and what is missing. Keep the folder: the
@@ -30,10 +30,10 @@ panel runs from it.
 
 ## Connect your accounts
 
-Each one is optional. The settings are in `~/.config/side-panel/config.ini`, which the installer makes from
+Each one is optional. The settings are in `~/.config/glance-panel/config.ini`, which the installer makes from
 [config.example.ini](config.example.ini). After a change:
 
-    systemctl --user restart side-panel
+    systemctl --user restart glance-panel
 
 ### Google Calendar
 
@@ -50,7 +50,7 @@ The panel shows the calendars that are ticked in Google Calendar.
 2. Keep it in your computer's keyring. This asks for it and does not show it:
 
        sudo apt install libsecret-tools
-       secret-tool store --label="Side panel" side-panel personal
+       secret-tool store --label="Glance panel" glance-panel personal
 
 3. Add the mailbox to the settings:
 
@@ -60,7 +60,7 @@ The panel shows the calendars that are ticked in Google Calendar.
        [mail.personal]
        host = imap.gmail.com
        user = you@example.com
-       password_command = secret-tool lookup side-panel personal
+       password_command = secret-tool lookup glance-panel personal
 
 For a second mailbox, repeat steps 2 and 3 with another name, such as `[mail.work]`. The host is in your provider's help, under "IMAP".
 
@@ -94,15 +94,14 @@ read, changed or sent. It writes no titles, names or messages to disk or to the 
 
 | | |
 |---|---|
-| Portuguese | `language = pt` under `[panel]` |
 | Another browser | `browser = firefox` under `[panel]` |
-| Fold or open it from a keyboard shortcut | `systemctl --user kill --kill-who=main -s USR1 side-panel` |
-| Something is wrong | `./install.sh --check`, then `journalctl --user -u side-panel` |
-| Turn it off for good | `systemctl --user disable --now side-panel` |
-| Run the tests | `/usr/bin/python3 test_side_panel.py` |
-| Draw it with example data | `./side_panel.py --image out.png` |
+| Fold or open it from a keyboard shortcut | `systemctl --user kill --kill-who=main -s USR1 glance-panel` |
+| Something is wrong | `./install.sh --check`, then `journalctl --user -u glance-panel` |
+| Turn it off for good | `systemctl --user disable --now glance-panel` |
+| Run the tests | `/usr/bin/python3 test_glance_panel.py` |
+| Draw it with example data | `./glance_panel.py --image out.png` |
 
-Full screen (F11, a video) covers the panel. The width and the times between reads are at the top of [side_panel.py](side_panel.py).
+Full screen (F11, a video) covers the panel. The width and the times between reads are at the top of [glance_panel.py](glance_panel.py).
 
 A personal project, shared as it is. Not affiliated with Google, Telegram or Anthropic.
 

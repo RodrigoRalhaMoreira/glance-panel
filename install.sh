@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the side panel to work on this computer, and starts it with the session. Safe to run again.
+# Puts the glance panel to work on this computer, and starts it with the session. Safe to run again.
 #   ./install.sh          check, install the service, start it
 #   ./install.sh --check  only say what is missing
 # It never asks for a password: what needs one is written for you to run.
@@ -22,7 +22,7 @@ if gdbus call --session --dest org.gnome.OnlineAccounts --object-path /org/gnome
      --method org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null | grep -q "'ProviderType': <'google'>"; then ok "calendar: Google account"
 else later "calendar: add the Google account in Settings, Online Accounts, with Calendar on"; fi
 if command -v claude >/dev/null || [ -x ~/.local/bin/claude ]; then ok "usage: Claude Code"; else later "usage: install Claude Code and sign in"; fi
-config=${SIDE_PANEL_CONFIG:-$HOME/.config/side-panel/config.ini}
+config=${GLANCE_PANEL_CONFIG:-$HOME/.config/glance-panel/config.ini}
 if grep -qE '^\[mail\.|^command *=' "$config" 2>/dev/null; then ok "email: in the settings"; else later "email: add your account to $config"; fi
 if flatpak info org.telegram.desktop >/dev/null 2>&1; then ok "Telegram"; else later "Telegram: flatpak install flathub org.telegram.desktop, and sign in"; fi
 
@@ -30,23 +30,23 @@ if flatpak info org.telegram.desktop >/dev/null 2>&1; then ok "Telegram"; else l
 [ $stop = 1 ] && { echo "Not installed."; exit 1; }
 units=~/.config/systemd/user
 mkdir -p "$units"
-rm -f "$units/side-panel.service"
+rm -f "$units/glance-panel.service"
 [ -e "$config" ] || { mkdir -p "$(dirname "$config")" && cp "$here/config.example.ini" "$config" && echo "Settings: $config"; }
-cat > "$units/side-panel.service" <<UNIT
+cat > "$units/glance-panel.service" <<UNIT
 # Written by $here/install.sh
 [Unit]
-Description=Side panel: always on the left of the screen
+Description=Glance panel: always on the left of the screen
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-Environment="SIDE_PANEL_CONFIG=$config"
-ExecStart=/usr/bin/python3 -u "$here/side_panel.py"
+Environment="GLANCE_PANEL_CONFIG=$config"
+ExecStart=/usr/bin/python3 -u "$here/glance_panel.py"
 Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=graphical-session.target
 UNIT
-systemctl --user daemon-reload && systemctl --user reenable --quiet side-panel && systemctl --user restart side-panel && sleep 2 &&
-  systemctl --user is-active --quiet side-panel && echo "Running." || { echo "It did not start: journalctl --user -u side-panel"; exit 1; }
+systemctl --user daemon-reload && systemctl --user reenable --quiet glance-panel && systemctl --user restart glance-panel && sleep 2 &&
+  systemctl --user is-active --quiet glance-panel && echo "Running." || { echo "It did not start: journalctl --user -u glance-panel"; exit 1; }
