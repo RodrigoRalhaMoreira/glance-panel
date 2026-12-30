@@ -3,8 +3,9 @@
 A strip on the left edge of your Linux desktop that is always in sight. Other windows stop at its edge instead of covering it, so what you
 check all day is one glance away, not one more tab.
 
-<img src="docs/screenshot.png" alt="The panel: time, unread email, Telegram messages, today's calendar and Claude usage" width="300">
+<img src="docs/screenshot.png" alt="The panel: time, computer vitals, unread email, Telegram messages, today's calendar and Claude usage" width="300">
 
+- **Vitals**: processor, memory, processor temperature in °C and disk, every 3 seconds. A number turns amber, then red, when it gets high
 - **Email**: how many are unread, and the newest ones. Any IMAP mailbox, several at once
 - **Telegram**: who wrote, as it arrives. Muted chats do not count, and a message leaves when you read it
 - **Today**: your Google Calendar as a timeline, with a line at the present hour
@@ -87,6 +88,12 @@ It works with "Do Not Disturb" on. To leave this part out: `telegram = no` under
 2. Run `claude` once and sign in with your Claude subscription.
 
 The panel asks `claude -p /usage` every 10 minutes, which spends no tokens. No Claude plan: `claude = no` under `[panel]`.
+
+### Vitals
+
+Nothing to connect. The numbers come from the Linux kernel. Memory counts only what programs cannot get back, and disk is the one your home
+folder is on. A computer without a processor sensor, such as a virtual machine, shows the other three. Pressing the block opens System Monitor.
+To leave this part out: `vitals = no` under `[panel]`.
 
 ## Your data
 

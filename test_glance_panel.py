@@ -36,6 +36,26 @@ class GlancePanel(unittest.TestCase):
         self.assertEqual(gp.parse_reset("12am", "Europe/Lisbon", NOW), NOW.replace(day=31, hour=0, minute=0))
         self.assertEqual(gp.parse_reset("Jan 2, 9am", "Europe/Lisbon", NOW).year, 2027)
 
+    def test_vitals(self):
+        self.assertEqual(gp.cpu_times("cpu  10 1 5 100 20 2 3 4 9 9\ncpu0 1 1 1 1"), (25, 145))
+        self.assertEqual(gp.memory_used("MemTotal:  1000 kB\nMemFree:  10 kB\nMemAvailable:  250 kB\n"), 75)
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(gp.temperature_file(root))
+            for i, name in enumerate(("acpitz", "nvme", "k10temp")):
+                chip = Path(root, f"hwmon{i}")
+                chip.mkdir()
+                (chip / "name").write_text(name + "\n")
+                (chip / "temp1_input").write_text("50000\n")
+            self.assertEqual(gp.temperature_file(root), f"{root}/hwmon2/temp1_input")
+
+    def test_vitals_of_this_computer(self):
+        reader = gp.Vitals()
+        self.assertIsNone(reader.read()[0]["value"])  # the processor needs two looks
+        time.sleep(.1)
+        self.assertTrue(all(0 <= v["value"] <= 150 for v in reader.read()))
+        reader.heat = None
+        self.assertEqual([v["name"] for v in reader.read()], ["CPU", "Memory", "Disk"])
+
     def test_events_refused_or_cancelled_are_left_out(self):
         when = {"start": {"dateTime": "2026-12-30T09:30:00Z"}, "end": {"dateTime": "2026-12-30T10:30:00Z"}}
         items = [{"id": "a", "summary": "Kept", **when}, {"id": "b", "status": "cancelled"},
@@ -137,12 +157,12 @@ class GlancePanel(unittest.TestCase):
             file.flush()
             read = gp.read_settings(file.name)
         self.assertEqual((read["telegram"], read["claude"], read["accounts"][0]["password_command"]), (False, True, "printf 100%"))
-        self.assertEqual(gp.read_settings("/nonexistent")["accounts"], [])
+        self.assertEqual((gp.read_settings("/nonexistent")["accounts"], read["vitals"]), ([], True))
 
     def test_everything_fits(self):
         for height in (688, 720, 1440, 1568):
             canvas = cairo.Context(cairo.ImageSurface(cairo.FORMAT_RGB24, gp.WIDTH, height))
-            for state in (gp.example(NOW), {**gp.example(NOW), "mail_shown": False, "telegram_shown": False, "claude_shown": False}, gp.new_state(), {**gp.new_state(), "events": [], "limits": []}):
+            for state in (gp.example(NOW), {**gp.example(NOW), "mail_shown": False, "telegram_shown": False, "claude_shown": False, "vitals_shown": False}, gp.new_state(), {**gp.new_state(), "events": [], "limits": []}):
                 for hour in (0, 10, 13, 23):
                     for x, y, w, h, what in gp.Paint(canvas, height, state, NOW.replace(hour=hour)).all():
                         self.assertTrue(0 <= x and x + w <= gp.WIDTH and 0 <= y and y + h <= height, (height, hour, what, y, h))

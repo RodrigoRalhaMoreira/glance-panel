@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """A strip on the left edge of the screen, always in sight, that other windows do not cover.
 
-It shows the time, unread email, new Telegram messages, the day from Google Calendar, and how much of the Claude plan is used.
+It shows the time, how the computer is, unread email, new Telegram messages, the day from Google Calendar, and how much of the Claude plan is used.
 
     systemctl --user restart glance-panel     after a change here or in the settings
     systemctl --user kill --kill-who=main -s USR1 glance-panel     fold it to a thin strip, or open it (the arrow does the same)
@@ -11,10 +11,10 @@ Settings: ~/.config/glance-panel/config.ini (see config.example.ini). Everything
 no title, name or message goes to the log.
 Calendar: the Google account connected in GNOME's Online Accounts. Email: IMAP (`unread_mail.py`). Usage: `claude -p /usage`, which spends
 no tokens. Telegram: the notifications that its program sends to the desktop, seen as they pass, so muted chats never count. It takes them
-back when the chat is read, on any device. What came while the panel was off is not known.
+back when the chat is read, on any device. What came while the panel was off is not known. Vitals: /proc and /sys.
 It is a "dock" window with a strut, so the window manager keeps maximised windows beside it. Full screen (F11, a video) covers it.
 """
-import configparser, datetime as dt, json, math, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import configparser, datetime as dt, glob, json, math, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from zoneinfo import ZoneInfo
 
 import cairo, gi
@@ -24,16 +24,16 @@ gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_v
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
 
 WIDTH, HIDDEN, PAD = 300, 18, 14
-CALENDAR_EVERY, USAGE_EVERY, AGAIN = 120, 600, 60  # seconds; AGAIN after one that failed
+CALENDAR_EVERY, USAGE_EVERY, VITALS_EVERY, AGAIN = 120, 600, 3, 60  # seconds; AGAIN after one that failed
 CLAUDE = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
 CONFIG = os.path.expanduser(os.environ.get("GLANCE_PANEL_CONFIG") or "~/.config/glance-panel/config.ini")
-TELEGRAM, MAIL = "org.telegram.desktop", "mail"
+TELEGRAM, MAIL, VITALS = "org.telegram.desktop", "mail", "vitals"
 CALENDAR_PAGE = "https://calendar.google.com/calendar/r/day"
 USAGE_PAGE = "https://claude.ai/settings/usage"
 TEXTS = dict(
     days=["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date="{day}, {number} {month}",
     months=["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
-    untitled="(no title)", session="5 h session", week="Week", offline="offline", reading="reading", nothing="nothing unread", today="Today",
+    cpu="CPU", memory="Memory", temperature="Temp", disk="Disk", untitled="(no title)", session="5 h session", week="Week", offline="offline", reading="reading", nothing="nothing unread", today="Today",
     calendar_reading="Reading the calendar", calendar_offline="The calendar does not answer", seen="seen at {}", renews="renews {}",
     usage_offline="Claude does not answer", usage_reading="Reading the usage", sign_in="Sign in to Google again: Settings, Online Accounts")
 
@@ -43,6 +43,7 @@ def read_settings(path=CONFIG):
     file.read(path, encoding="utf-8")
     return dict(browser=file.get("panel", "browser", fallback="xdg-open"),
                 telegram=file.getboolean("panel", "telegram", fallback=True), claude=file.getboolean("panel", "claude", fallback=True),
+                vitals=file.getboolean("panel", "vitals", fallback=True),
                 mail_page=file.get("mail", "page", fallback=""), mail_command=file.get("mail", "command", fallback=""),
                 accounts=[dict(file[name]) for name in file.sections() if name.startswith("mail.")])
 
@@ -166,6 +167,52 @@ def fetch_usage():
     if not limits:
         raise ValueError("no limits in the answer")
     return limits
+
+
+def cpu_times(text):
+    """(busy, all) since the computer started, from /proc/stat."""
+    times = [int(n) for n in text.split("\n", 1)[0].split()[1:9]]
+    return sum(times) - times[3] - times[4], sum(times)  # without idle and waiting for the disk
+
+
+def memory_used(text):
+    """Percent that programs cannot get, from /proc/meminfo. What only keeps files at hand counts as free."""
+    size = {name: int(value) for name, value in re.findall(r"^(\w+):\s+(\d+)", text, re.M)}
+    return 100 * (1 - size["MemAvailable"] / size["MemTotal"])
+
+
+def temperature_file(root="/sys/class/hwmon"):
+    """Where the processor says how hot it is: Intel, AMD, small boards, and last what the firmware says. None: it does not say."""
+    chips = {}
+    for path in sorted(glob.glob(root + "/hwmon*/name")):
+        with open(path) as file:
+            chips.setdefault(file.read().strip(), os.path.join(os.path.dirname(path), "temp1_input"))
+    return next((chips[name] for name in ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz") if os.path.exists(chips.get(name, ""))), None)
+
+
+class Vitals:
+    """read() gives [{"name", "value", "unit", "amber", "red"}]: a value of None is not known yet, and what the computer cannot tell is left out."""
+
+    def __init__(self):
+        self.before, self.heat = None, temperature_file()
+
+    def read(self):
+        with open("/proc/stat") as file:
+            now = cpu_times(file.read())
+        with open("/proc/meminfo") as file:
+            memory = memory_used(file.read())
+        cpu = 100 * (now[0] - self.before[0]) / max(1, now[1] - self.before[1]) if self.before else None
+        self.before = now
+        disk = shutil.disk_usage(os.path.expanduser("~"))
+        found = [("cpu", cpu, "%", 75, 90), ("memory", memory, "%", 75, 90)]
+        try:
+            with open(self.heat or "") as file:
+                found.append(("temperature", int(file.read()) / 1000, "°", 80, 90))
+        except (OSError, ValueError):  # no sensor, or it does not answer now
+            pass
+        found.append(("disk", 100 * disk.used / (disk.used + disk.free), "%", 85, 95))
+        return [dict(name=say(name), value=None if value is None else min(999, max(0, round(value))), unit=unit, amber=amber, red=red)
+                for name, value, unit, amber, red in found]
 
 
 def follow_mail(tell):
@@ -297,7 +344,10 @@ class Paint:
         bottom = self.height - 10 - usage
         if usage:
             self.usage(bottom, usage)
-        top = self.messages(84)
+        top = 84
+        if self.state["vitals_shown"]:
+            top = self.vitals(top) + 8
+        top = self.messages(top)
         self.timeline(top + 8, bottom - 8 - top - 8)
         return self.hits
 
@@ -315,6 +365,22 @@ class Paint:
         cr.set_line_width(1.8)
         cr.move_to(x - way * 3, y - 6); cr.line_to(x + way * 3, y); cr.line_to(x - way * 3, y + 6)
         cr.stroke()
+
+    def vitals(self, y):
+        """How the computer is, side by side in one row. Returns where it ends."""
+        found, x, gap, height = self.state["vitals"] or [], PAD + 6, 12, 66
+        self.box(8, y, WIDTH - 16, height, PANEL)
+        self.press(8, y, WIDTH - 16, height, VITALS)
+        w = (WIDTH - 2 * PAD - 12 - gap * (len(found) - 1)) / max(1, len(found))
+        for i, vital in enumerate(found):
+            left, value = x + i * (w + gap), vital["value"]
+            colour = None if value is None else RED if value >= vital["red"] else AMBER if value >= vital["amber"] else None
+            self.text(left, y + 8, vital["name"], 12, SOFT, width=w)
+            self.text(left, y + 22, "–" if value is None else f"{value}{vital['unit']}", 20, colour or TEXT, 600)
+            self.box(left, y + 51, w, 5, LINE, 3)
+            if value:
+                self.box(left, y + 51, max(5, w * min(value, 100) / 100), 5, colour or GREEN, 3)
+        return y + height
 
     def messages(self, y):
         """Unread email and new Telegram messages, the largest thing after the hour. Returns where it ends."""
@@ -427,7 +493,8 @@ class Paint:
 def new_state():
     return dict(events=None, calendar_error=None, calendar_at=None, limits=None, usage_error=None, usage_at=None,
                 mail=None, mail_error=None, mail_at=None, telegram={}, telegram_on=False,
-                mail_shown=bool(SET["mail_command"] or SET["accounts"]), telegram_shown=SET["telegram"], claude_shown=SET["claude"])
+                mail_shown=bool(SET["mail_command"] or SET["accounts"]), telegram_shown=SET["telegram"], claude_shown=SET["claude"],
+                vitals=None, vitals_shown=SET["vitals"])
 
 
 class Panel(Gtk.Window):
@@ -455,7 +522,20 @@ class Panel(Gtk.Window):
             self.listen()
         if self.state["claude_shown"]:
             self.every(USAGE_EVERY, "usage", fetch_usage, "limits")
+        if self.state["vitals_shown"]:
+            self.reader = Vitals()
+            self.look()
         self.tick()
+
+    def look(self):
+        """The vitals, drawn again only when a number changed."""
+        found = self.reader.read()
+        if found != self.state["vitals"]:
+            self.state["vitals"] = found
+            if not self.hidden:
+                self.area.queue_draw()
+        GLib.timeout_add_seconds(VITALS_EVERY, self.look)
+        return False
 
     def place(self):
         """The left edge of the leftmost screen, and the strip of it that other windows leave free."""
@@ -576,6 +656,9 @@ class Panel(Gtk.Window):
         elif what == TELEGRAM:
             subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect", "flatpak", "run", TELEGRAM])
             self.state["telegram"].clear()  # they are about to be read
+        elif what == VITALS:
+            if shutil.which("gnome-system-monitor"):
+                subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect", "gnome-system-monitor", "--show-processes-tab"])
         elif what == MAIL or what.startswith("https://"):
             page = SET["mail_page"] if what == MAIL else what
             if page.startswith("https://"):
@@ -602,7 +685,9 @@ def example(now):
         event("Lunch with Ana", at(0, 12, 30), at(0, 13, 30)), event("Quick check", at(0, 14, 30), at(0, 14, 45), "#ffad46"),
         event("Review the report", at(0, 16), at(0, 17, 30))])
     message = lambda who, what, h, m, day=0: dict(who=who, what=what, at=at(day, h, m))
-    state.update(mail_shown=True, telegram_shown=True, claude_shown=True, telegram_on=True,
+    state.update(mail_shown=True, telegram_shown=True, claude_shown=True, telegram_on=True, vitals_shown=True,
+                 vitals=[dict(name=say(name), value=value, unit=unit, amber=amber, red=red) for name, value, unit, amber, red in (
+                     ("cpu", 34, "%", 75, 90), ("memory", 58, "%", 75, 90), ("temperature", 83, "°", 80, 90), ("disk", 47, "%", 85, 95))],
                  telegram={"1": message("Book club with a long name", "Are we still on for today?", 9, 58), "2": message("Ana", "Yes, 12:30 is perfect", 10, 21)},
                  mail=dict(count=12, newest=[message("Example Company, Ltd", "Re: the proposal we talked about", 10, 12), message("Zoë", "Invoice", 8, 40),
                                              message("no-reply@very-long-address.example.com", "Your report is ready", 18, 5, -1)]))
