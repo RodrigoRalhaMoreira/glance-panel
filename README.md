@@ -64,8 +64,11 @@ The panel shows the calendars that are ticked in Google Calendar.
 
 For a second mailbox, repeat steps 2 and 3 with another name, such as `[mail.work]`. The host is in your provider's help, under "IMAP".
 
-If your mail is somewhere else, `command = ...` under `[mail]` can run any program that writes
+New mail shows within seconds when the server supports IMAP IDLE, as most do, and within a minute otherwise. No browser tab has to be open.
+
+If your mail is somewhere else, `command = ...` under `[mail]` can run any program that writes, in one line,
 `{"count": 2, "newest": [{"who": "Ana", "what": "Subject", "at": "2026-01-31T10:00:00+00:00"}]}`.
+It may go on running and write a new line at each change. One that ends is run again every minute.
 
 ### Telegram
 

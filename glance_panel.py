@@ -14,7 +14,7 @@ no tokens. Telegram: the notifications that its program sends to the desktop, se
 back when the chat is read, on any device. What came while the panel was off is not known.
 It is a "dock" window with a strut, so the window manager keeps maximised windows beside it. Full screen (F11, a video) covers it.
 """
-import configparser, datetime as dt, json, math, os, re, shutil, signal, subprocess, sys, tempfile, threading, urllib.error, urllib.parse, urllib.request
+import configparser, datetime as dt, json, math, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from zoneinfo import ZoneInfo
 
 import cairo, gi
@@ -24,7 +24,7 @@ gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_v
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
 
 WIDTH, HIDDEN, PAD = 300, 18, 14
-CALENDAR_EVERY, MAIL_EVERY, USAGE_EVERY, AGAIN = 120, 180, 600, 60  # seconds; AGAIN after one that failed
+CALENDAR_EVERY, USAGE_EVERY, AGAIN = 120, 600, 60  # seconds; AGAIN after one that failed
 CLAUDE = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
 CONFIG = os.path.expanduser(os.environ.get("GLANCE_PANEL_CONFIG") or "~/.config/glance-panel/config.ini")
 TELEGRAM, MAIL = "org.telegram.desktop", "mail"
@@ -168,16 +168,26 @@ def fetch_usage():
     return limits
 
 
-def fetch_mail():
-    """{"count": n, "newest": [{"who", "what", "at"}]}, from the accounts in the settings or from a command that writes it as JSON."""
+def follow_mail(tell):
+    """tell({"count": n, "newest": [{"who", "what", "at"}]}) at each change, from the accounts in the settings or from a command that writes
+    it as JSON, one line each time. Ends when the command does, or with an error."""
+    def told(mail):
+        tell(dict(count=mail["count"], newest=[{**m, "at": dt.datetime.fromisoformat(m["at"]).astimezone()} for m in mail["newest"]]))
+
     if SET["mail_command"]:
-        out = subprocess.run(SET["mail_command"], shell=True, capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL)
-        mail = json.loads(out.stdout)
-    else:
-        mail = unread_mail.fetch(SET["accounts"])
-    for message in mail["newest"]:
-        message["at"] = dt.datetime.fromisoformat(message["at"]).astimezone()
-    return mail
+        with subprocess.Popen(SET["mail_command"], shell=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True) as run:
+            for line in run.stdout:
+                told(json.loads(line))
+        if run.returncode:
+            raise OSError("the mail command failed")
+        return
+    boxes = []
+    try:
+        for account in SET["accounts"]:
+            boxes.append(unread_mail.sign_in(account))
+        unread_mail.watch(boxes, told)
+    finally:
+        unread_mail.close(boxes)
 
 
 def telegram_change(waiting, member, body, now):
@@ -440,7 +450,7 @@ class Panel(Gtk.Window):
         self.place()
         self.every(CALENDAR_EVERY, "calendar", fetch_calendar, "events")
         if self.state["mail_shown"]:
-            self.every(MAIL_EVERY, "mail", fetch_mail, "mail")
+            threading.Thread(target=self.mail, daemon=True).start()
         if self.state["telegram_shown"]:
             self.listen()
         if self.state["claude_shown"]:
@@ -459,6 +469,30 @@ class Panel(Gtk.Window):
         reserve(self.get_window().get_xid(), width * scale, free.y * scale, (free.y + free.height) * scale - 1)
         self.area.queue_draw()
         return False
+
+    def mail(self):
+        """Runs apart for ever. After an error it signs in again: soon the first time (the computer woke up), then every minute."""
+        def show(mail, error):
+            self.state["mail_error"] = error
+            self.state["mail"] = mail or self.state["mail"]
+            self.area.queue_draw()
+
+        failed = 0
+        while True:
+            def tell(mail):
+                nonlocal failed
+                failed = 0
+                GLib.idle_add(show, mail, None)
+
+            try:
+                follow_mail(tell)
+                time.sleep(AGAIN)
+            except Exception as problem:  # no network, or the mailbox refused
+                print(f"mail: {type(problem).__name__}", file=sys.stderr, flush=True)
+                failed += 1
+                if failed > 1:
+                    GLib.idle_add(show, None, "offline")
+                time.sleep(10 if failed < 3 else AGAIN)
 
     def listen(self):
         def seen(member, body):

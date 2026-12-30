@@ -1,12 +1,13 @@
 """What the panel reads, and that everything stays in sight on a low screen. Run with the system Python: /usr/bin/python3"""
-import datetime as dt, os, sys, tempfile, unittest
+import datetime as dt, os, socket, sys, tempfile, threading, time, unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ["GLANCE_PANEL_CONFIG"] = "/nonexistent"  # never the settings of who runs the tests
 try:
     import cairo
-    import glance_panel as gp
+    import glance_panel as gp, unread_mail
 except ImportError as error:  # needs the system Python: /usr/bin/python3
     raise unittest.SkipTest(str(error))
 from zoneinfo import ZoneInfo
@@ -56,7 +57,6 @@ class GlancePanel(unittest.TestCase):
         self.assertEqual(waiting, {})
 
     def test_mail_is_only_looked_at(self):
-        import unread_mail
         calls = []
 
         class Box:
@@ -76,19 +76,60 @@ class GlancePanel(unittest.TestCase):
         self.assertEqual(calls[2][1], "5,6,7,8,9")
 
     def test_mail_from_several_accounts_is_joined(self):
-        import unread_mail
         at = lambda hour: dict(who="x", what=str(hour), at=f"2026-12-30T{hour:02d}:00:00+00:00")
         joined = unread_mail.join([(9, [at(8), at(10)]), (1, [at(9)])])
         self.assertEqual((joined["count"], [m["what"] for m in joined["newest"]]), (10, ["10", "9", "8"]))
 
     def test_mail_signs_in_with_the_password_of_the_command(self):
-        import unread_mail
-        from unittest import mock
         with mock.patch.object(unread_mail.imaplib, "IMAP4_SSL") as server:
-            box = server.return_value.__enter__.return_value
-            box.select.return_value, box.uid.return_value = ("OK", []), ("OK", [b""])
-            answer = unread_mail.fetch([dict(host="imap.example.com", user="me", password_command="echo 'a b%c'")])
-        self.assertEqual((answer, server.call_args[0], box.login.call_args[0]), (dict(count=0, newest=[]), ("imap.example.com", 993), ("me", "a b%c")))
+            box = unread_mail.sign_in(dict(host="imap.example.com", user="me", password_command="echo 'a b%c'"))
+        self.assertEqual((server.call_args[0], box.login.call_args[0]), (("imap.example.com", 993), ("me", "a b%c")))
+
+    def test_two_addresses_of_one_mailbox_count_once(self):
+        class Box:
+            def __init__(self, *ids):
+                self.ids = ids
+
+            def select(self, folder, readonly=False):
+                assert readonly
+                return "OK", [str(len(self.ids)).encode()]
+
+            def fetch(self, which, what):
+                assert "PEEK" in what
+                return "OK", [(b"1 (UID 1", i) for i in self.ids]
+
+        one, alias, other, empty, empty_too = Box(b"a", b"b"), Box(b"a", b"b"), Box(b"a", b"c"), Box(), Box()
+        self.assertEqual(unread_mail.different([one, alias, other, empty, empty_too]), [one, other, empty, empty_too])
+
+    def test_mail_is_told_at_once(self):
+        """A real connection to a small server here, that says a message came after a fifth of a second."""
+        class Socket(socket.socket):  # the same, with what a secure one has
+            pending = lambda self: 0
+
+        ours, theirs = socket.socketpair()
+        ours = Socket(fileno=ours.detach())
+
+        class Box:
+            capabilities, sock = ("IDLE",), ours
+            file = ours.makefile("rb")
+            _new_tag = lambda self: b"T1"
+            send = lambda self, data: ours.sendall(data)
+            readline = lambda self: self.file.readline()
+
+        def server():
+            asked = theirs.makefile("rb")
+            assert asked.readline() == b"T1 IDLE\r\n"
+            theirs.sendall(b"+ idling\r\n")
+            time.sleep(.1); theirs.sendall(b"* OK Still here\r\n")
+            time.sleep(.1); theirs.sendall(b"* 8 EXISTS\r\n")
+            assert asked.readline() == b"DONE\r\n"
+            theirs.sendall(b"T1 OK IDLE terminated\r\n")
+
+        threading.Thread(target=server, daemon=True).start()
+        start = time.monotonic()
+        unread_mail.wait([Box()], 5)
+        self.assertLess(time.monotonic() - start, 1)
+        theirs.close()
 
     def test_settings(self):
         with tempfile.NamedTemporaryFile("w", suffix=".ini") as file:
